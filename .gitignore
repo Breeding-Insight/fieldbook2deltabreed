@@ -2,7 +2,4 @@
 .Rhistory
 .DS_Store
 data/
-AGENTS.md
-CLAUDE.md
-GEMINI.md
 scratch.R

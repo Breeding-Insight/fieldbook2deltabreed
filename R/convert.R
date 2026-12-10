@@ -76,8 +76,9 @@ process_single_file <- function(file) {
       # If pathname for fb is xls
       as.data.table(read_excel(file$datapath))
     } else if (fileType == "csv" || fileType == "txt") {
-      # If pathname for fb is csv
-      fread(file$datapath, colClasses = c(timestamp = "character"))
+      # Read optional timestamps as text, so fread keeps them as Field Book wrote them
+      header <- names(fread(file$datapath, nrows = 0))
+      fread(file$datapath, colClasses = if ("timestamp" %in% header) c(timestamp = "character"))
     } else {
       NULL
     }
@@ -139,21 +140,20 @@ process_single_file <- function(file) {
     if (length(empty_cols) == 1) level_names <- empty_cols
   }
 
-  # Pivot the data.table wider based on whether timestamps exist
-  if (!all(is.na(fb$timestamp))) {
-    setnames(fb, "timestamp", "TS")
-    # Remove the period and the three digits that follow
-    fb$TS <- sub("\\.[0-9]{3}", "", fb$TS)
-    # Replace the space with a T
-    fb$TS <- gsub(" ", "T", fb$TS)
-    # Pivot the data.table wider with both value and TS
-    fbWide <- dcast(fb, ObservationUnitDbId ~ trait, value.var = c("value", "TS"))
-    setnames(fbWide, gsub("value_", "", names(fbWide)))
-    setnames(fbWide, gsub("TS_", "TS:", names(fbWide)))
-  } else {
-    # Pivot the data.table wider with just value
-    fbWide <- dcast(fb, ObservationUnitDbId ~ trait, value.var = "value")
-    setnames(fbWide, gsub("value_", "", names(fbWide)))
+  # One column per trait, named exactly as Field Book wrote it. Each column is widened on its own, because
+  # widening value and timestamp together prefixes the trait names and they cannot be told apart afterwards
+  fbWide <- dcast(fb, ObservationUnitDbId ~ trait, value.var = "value")
+
+  # Then a TS:<trait> column per trait when the file has timestamps; blank ones are missing, as in Excel files
+  timestamps <- if ("timestamp" %in% names(fb)) as.character(fb$timestamp) else character(0)
+  timestamps[!nzchar(timestamps)] <- NA_character_
+  if (!all(is.na(timestamps))) {
+    # Drop the three-digit milliseconds and put a T between the date and the time
+    set(fb, j = "TS", value = gsub(" ", "T", sub("\\.[0-9]{3}", "", timestamps)))
+    fbTS <- dcast(fb, ObservationUnitDbId ~ trait, value.var = "TS")
+    traits <- setdiff(names(fbTS), "ObservationUnitDbId")
+    setnames(fbTS, traits, paste0("TS:", traits))
+    fbWide <- fbWide[fbTS, on = "ObservationUnitDbId"]
   }
 
   template_cols <- if (n_levels > 1) sub_template_cols else top_template_cols

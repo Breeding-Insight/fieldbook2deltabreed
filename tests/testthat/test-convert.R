@@ -45,6 +45,38 @@ test_that("each unit's row comes before its sub-units' rows", {
   expect_true(all(parent_row[sub] < which(sub)))
 })
 
+test_that("trait names are kept exactly as Field Book wrote them", {
+  # dcast prefixes value_ and TS_ when it widens two columns; these names hold both, at the start and inside
+  traits <- c("LTS_score", "pH_value_final", "value_index", "TS_count")
+  fb <- data.table(ObservationUnitDbId = rep(uuid(2), each = 4), trait = rep(traits, 2), value = 1:8,
+    timestamp = "2026-05-14 08:46:43.123-04:00")
+  trait_cols <- function(out) setdiff(names(out), c(top_template_cols, ".id1"))
+  cell <- function(out, col) mapply(function(u, t) out[[col(t)]][out$.id1 == u], fb$ObservationUnitDbId, fb$trait,
+    USE.NAMES = FALSE)
+
+  with_ts <- convert(fb, "trait_names")$data
+  cols <- trait_cols(with_ts)
+  expect_setequal(cols, c(traits, paste0("TS:", traits)))
+  # The TS: columns follow the trait columns, in the same order
+  expect_identical(cols[-seq_along(traits)], paste0("TS:", cols[seq_along(traits)]))
+  expect_identical(cell(with_ts, identity), fb$value)
+  expect_identical(cell(with_ts, function(t) paste0("TS:", t)), rep("2026-05-14T08:46:43-04:00", 8))
+
+  # Timestamps are optional: without them the file still reads without warnings
+  expect_no_warning(without_ts <- convert(fb[, !"timestamp"], "trait_names")$data)
+  expect_setequal(trait_cols(without_ts), traits)
+  expect_identical(cell(without_ts, identity), fb$value)
+})
+
+test_that("blank timestamps count as missing", {
+  fb <- single_level_fieldbook()[, timestamp := ""]
+  expect_false(any(startsWith(names(convert(fb, "blank_ts")$data), "TS:")))
+  # One timestamp gives TS: columns, with the blank ones missing rather than empty text
+  fb[1, timestamp := "2026-05-14 08:46:43.123-04:00"]
+  out <- convert(fb, "blank_ts")$data
+  expect_identical(sum(!is.na(as.matrix(out[, c("TS:Yield", "TS:Height")]))), 1L)
+})
+
 test_that("every template column is written, blank, in DeltaBreed's order", {
   multi <- convert(synthetic_fieldbook()$fb)$data
   expect_identical(names(multi)[1:22], sub_template_cols)
